@@ -1,121 +1,324 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  runApp(const MyApp());
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const SensorCacheApp());
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+class SensorCacheApp extends StatelessWidget {
+  const SensorCacheApp({super.key});
 
-  // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Demo',
+      title: 'SSW3401 Lab 1',
+      debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
+        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+        useMaterial3: true,
       ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+      home: const CaptureGeoScreen(),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class CaptureGeoScreen extends StatefulWidget {
+  const CaptureGeoScreen({super.key});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<CaptureGeoScreen> createState() => _CaptureGeoScreenState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+class _CaptureGeoScreenState extends State<CaptureGeoScreen> {
+  static const String _keyImagePath = 'cached_image_path';
+  static const String _keyLat = 'cached_latitude';
+  static const String _keyLng = 'cached_longitude';
+  static const String _keyTimestamp = 'cached_timestamp';
 
-  void _incrementCounter() {
+  final ImagePicker _picker = ImagePicker();
+
+  String? _imagePath;
+  double? _latitude;
+  double? _longitude;
+  String? _timestamp;
+  String _statusMessage = 'Tap "Capture & Tag GPS" to take a picture.';
+  bool _isBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Read saved notebook items as soon as the app opens
+    _loadCachedData();
+  }
+
+  Future<void> _loadCachedData() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedPath = prefs.getString(_keyImagePath);
+    final savedLat = prefs.getDouble(_keyLat);
+    final savedLng = prefs.getDouble(_keyLng);
+    final savedTime = prefs.getString(_keyTimestamp);
+
+    if (!mounted) return;
     setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
+      if (savedPath != null && File(savedPath).existsSync()) {
+        _imagePath = savedPath;
+      }
+      _latitude = savedLat;
+      _longitude = savedLng;
+      _timestamp = savedTime;
+      if (_imagePath != null || (_latitude != null && _longitude != null)) {
+        _statusMessage = 'Loaded saved photo and spot from phone memory!';
+      }
+    });
+  }
+
+  Future<void> _saveCachedData({
+    required String imagePath,
+    double? lat,
+    double? lng,
+    required String timestamp,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyImagePath, imagePath);
+    if (lat != null && lng != null) {
+      await prefs.setDouble(_keyLat, lat);
+      await prefs.setDouble(_keyLng, lng);
+    } else {
+      await prefs.remove(_keyLat);
+      await prefs.remove(_keyLng);
+    }
+    await prefs.setString(_keyTimestamp, timestamp);
+  }
+
+  Future<bool> _ensureCameraPermission() async {
+    var status = await Permission.camera.status;
+    if (status.isDenied) {
+      status = await Permission.camera.request();
+    }
+    if (status.isPermanentlyDenied) {
+      if (mounted) {
+        setState(() {
+          _statusMessage =
+              'Camera permission is turned off in Settings. Please allow it there.';
+        });
+      }
+      return false;
+    }
+    return status.isGranted;
+  }
+
+  // If the user says "No" to location, we do NOT crash! We just skip GPS.
+  Future<Position?> _tryGetLocation() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (mounted) {
+          setState(() {
+            _statusMessage =
+                'GPS is off. Photo saved without location coordinates.';
+          });
+        }
+        return null;
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        if (mounted) {
+          setState(() {
+            _statusMessage =
+                'Location permission was denied. Photo saved without GPS (no crash!).';
+          });
+        }
+        return null;
+      }
+
+      return await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 12),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _statusMessage = 'Could not get GPS right now. Photo still saved!';
+        });
+      }
+      return null;
+    }
+  }
+
+  Future<void> _captureAndTagPhoto() async {
+    if (_isBusy) return;
+    setState(() => _isBusy = true);
+
+    try {
+      final hasCamera = await _ensureCameraPermission();
+      if (!hasCamera) return;
+
+      final XFile? photo = await _picker.pickImage(
+        source: ImageSource.camera,
+        imageQuality: 85,
+      );
+      if (photo == null) {
+        if (mounted) {
+          setState(() => _statusMessage = 'Photo capture was cancelled.');
+        }
+        return;
+      }
+
+      final position = await _tryGetLocation();
+      final nowIso = DateTime.now().toIso8601String();
+
+      await _saveCachedData(
+        imagePath: photo.path,
+        lat: position?.latitude,
+        lng: position?.longitude,
+        timestamp: nowIso,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _imagePath = photo.path;
+        _latitude = position?.latitude;
+        _longitude = position?.longitude;
+        _timestamp = nowIso;
+        if (position != null) {
+          _statusMessage = 'Saved photo and GPS spot locally!';
+        }
+      });
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
+  Future<void> _clearCache() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_keyImagePath);
+    await prefs.remove(_keyLat);
+    await prefs.remove(_keyLng);
+    await prefs.remove(_keyTimestamp);
+
+    if (!mounted) return;
+    setState(() {
+      _imagePath = null;
+      _latitude = null;
+      _longitude = null;
+      _timestamp = null;
+      _statusMessage = 'Cleared saved data.';
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
+    final hasImage = _imagePath != null && File(_imagePath!).existsSync();
+
     return Scaffold(
       appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
+        title: const Text('Lab 1: Camera + GPS + Cache'),
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
       ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-          ],
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                height: 240,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade200,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.grey.shade400),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: hasImage
+                    ? Image.file(
+                        File(_imagePath!),
+                        fit: BoxFit.cover,
+                        width: double.infinity,
+                      )
+                    : const Center(child: Text('No photo saved yet')),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: _isBusy ? null : _captureAndTagPhoto,
+                      icon: const Icon(Icons.camera_alt),
+                      label: Text(_isBusy ? 'Please wait...' : 'Capture & Tag GPS'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  OutlinedButton(
+                    onPressed: _isBusy ? null : _clearCache,
+                    child: const Text('Clear'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Saved Info (SharedPreferences)',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        const Icon(Icons.location_on, size: 18),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            (_latitude != null && _longitude != null)
+                                ? 'Lat: ${_latitude!.toStringAsFixed(6)}, Lng: ${_longitude!.toStringAsFixed(6)}'
+                                : 'GPS: Not saved / Permission denied',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text('Time: ${_timestamp ?? 'None'}'),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Photo file: ${_imagePath ?? 'None'}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.teal.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(_statusMessage),
+              ),
+            ],
+          ),
         ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
       ),
     );
   }

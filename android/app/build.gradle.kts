@@ -6,8 +6,8 @@ plugins {
 
 android {
     namespace = "com.example.lab1_sensors_cicd"
-    compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    compileSdk = 37
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

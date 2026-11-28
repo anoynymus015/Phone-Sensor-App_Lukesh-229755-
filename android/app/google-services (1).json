@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "933096877599",
+    "project_id": "phone-sensor-app",
+    "storage_bucket": "phone-sensor-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:933096877599:android:ba2c210a9f2344d5a12f2a",
+        "android_client_info": {
+          "package_name": "com.lukesh.phonesensorapp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA1Ykd1UzzdxJrd-9XlUAWRubGcRhs4eBg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
